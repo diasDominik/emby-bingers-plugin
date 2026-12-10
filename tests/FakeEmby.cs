@@ -177,6 +177,7 @@ namespace MediaBrowser.Model.Tasks
         public const string TriggerInterval = "IntervalTrigger";
         public const string TriggerStartup = "StartupTrigger";
         public long? IntervalTicks { get; set; }
+        public long? TimeOfDayTicks { get; set; }
         public string Type { get; set; }
     }
 
@@ -276,6 +277,8 @@ namespace MediaBrowser.Controller.Library
     using MediaBrowser.Controller.Entities;
     using MediaBrowser.Model.Entities;
 
+    public class PlaybackProgressEventArgs : EventArgs { }
+
     public sealed class UserDataSaveEventArgs : EventArgs
     {
         public BaseItem Item { get; set; }
@@ -305,8 +308,14 @@ namespace MediaBrowser.Controller.Library
     }
 
     /// <summary>One in-memory Emby server: library, users and per-user played state.</summary>
-    public sealed class FakeEmby : ILibraryManager, IUserManager, IUserDataManager
+    public sealed class FakeEmby : ILibraryManager, IUserManager, IUserDataManager, MediaBrowser.Controller.Session.ISessionManager
     {
+        public event EventHandler<MediaBrowser.Controller.Session.SessionEventArgs> SessionStarted;
+        public event EventHandler<PlaybackProgressEventArgs> PlaybackStart;
+
+        public void AppConnects() => this.SessionStarted?.Invoke(this, new MediaBrowser.Controller.Session.SessionEventArgs());
+        public void PlaybackStarts() => this.PlaybackStart?.Invoke(this, new PlaybackProgressEventArgs());
+
         public List<BaseItem> Items { get; } = new List<BaseItem>();
         public List<User> UserList { get; } = new List<User>();
         public Dictionary<(long, long), UserItemData> Data { get; } = new Dictionary<(long, long), UserItemData>();
@@ -370,5 +379,18 @@ namespace MediaBrowser.Controller.Library
         public FakePaths(string root) { this.PluginConfigurationsPath = Path.Combine(root, "plugins", "configurations"); this.DataPath = Path.Combine(root, "data"); }
         public string PluginConfigurationsPath { get; }
         public string DataPath { get; }
+    }
+}
+
+namespace MediaBrowser.Controller.Session
+{
+    using MediaBrowser.Controller.Library;
+
+    public class SessionEventArgs : EventArgs { }
+
+    public interface ISessionManager
+    {
+        event EventHandler<SessionEventArgs> SessionStarted;
+        event EventHandler<PlaybackProgressEventArgs> PlaybackStart;
     }
 }

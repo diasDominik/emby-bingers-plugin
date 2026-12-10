@@ -29,6 +29,13 @@ namespace Emby.Bingers.Sync
         private const int MaxPending = 20000;
         private static readonly TimeSpan PushDelay = TimeSpan.FromSeconds(10);
 
+        /// <summary>
+        /// Emby activity (apps connecting, playback starting) triggers a pull at most this often.
+        /// Activity comes in bursts (every client reconnect, every episode), so this keeps the
+        /// API calls down. The disks are spinning anyway while someone uses Emby.
+        /// </summary>
+        internal static TimeSpan ActivityPullSpacing = TimeSpan.FromMinutes(15);
+
         private readonly ILibraryManager libraryManager;
         private readonly IUserManager userManager;
         private readonly IUserDataManager userDataManager;
@@ -42,6 +49,9 @@ namespace Emby.Bingers.Sync
         private readonly Timer pushTimer;
 
         private SyncState state;
+        private string savedFingerprint;
+        private DateTime lastActivityPullUtc = DateTime.MinValue;
+        private int activityPullRunning;
         private Dictionary<string, object> cachedMe;
         private DateTime cachedMeAt;
         private string cachedMeError;
@@ -55,6 +65,7 @@ namespace Emby.Bingers.Sync
             this.statePath = Path.Combine(paths.PluginConfigurationsPath, "Emby.Bingers.state.json");
             this.client = new BingersClient(() => Options?.AccessToken, this.Debug);
             this.state = SyncState.Load(this.statePath);
+            this.savedFingerprint = File.Exists(this.statePath) ? this.state.DurableFingerprint() : null;
             this.pushTimer = new Timer(_ => this.FireAndForget(ct => this.FlushPendingAsync(ct)), null, Timeout.Infinite, Timeout.Infinite);
             Instance = this;
         }
@@ -163,6 +174,51 @@ namespace Emby.Bingers.Sync
             {
                 this.logger.ErrorException("Bingers: could not queue a watched-state change", ex);
             }
+        }
+
+        /// <summary>
+        /// Someone is using Emby (an app connected, playback started): bring in what was watched on
+        /// Bingers since the last pull, so Emby shows it. This replaces a short polling interval,
+        /// which would keep the server's disks from ever going into standby.
+        /// </summary>
+        public void OnEmbyActivity()
+        {
+            if (!this.IsConfigured)
+            {
+                return;
+            }
+
+            lock (this.stateLock)
+            {
+                var now = DateTime.UtcNow;
+                var lastPull = this.state.LastPullUtc?.UtcDateTime ?? DateTime.MinValue;
+                if (now - lastPull < ActivityPullSpacing || now - this.lastActivityPullUtc < ActivityPullSpacing || this.activityPullRunning != 0)
+                {
+                    return;
+                }
+
+                this.lastActivityPullUtc = now;
+                this.activityPullRunning = 1;
+            }
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    await this.RunScheduledSyncAsync(CancellationToken.None, null).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // Already recorded by RunScheduledSyncAsync.
+                }
+                finally
+                {
+                    lock (this.stateLock)
+                    {
+                        this.activityPullRunning = 0;
+                    }
+                }
+            });
         }
 
         /// <summary>Sends queued watches and unwatches. Safe to call any time.</summary>
@@ -641,7 +697,15 @@ namespace Emby.Bingers.Sync
                 played,
                 unplayed > 0 ? ", " + unplayed.ToString(CultureInfo.InvariantCulture) + " unplayed" : string.Empty,
                 unmatched > 0 ? "; " + unmatched.ToString(CultureInfo.InvariantCulture) + " without usable ids" : string.Empty);
-            this.Info(summary);
+            if (rows > 0)
+            {
+                this.Info(summary);
+            }
+            else
+            {
+                this.Debug(summary);
+            }
+
             return summary;
         }
 
@@ -983,7 +1047,15 @@ namespace Emby.Bingers.Sync
             {
                 try
                 {
+                    // Skip writes that would only bump timestamps (see SyncState.DurableFingerprint).
+                    var fingerprint = this.state.DurableFingerprint();
+                    if (fingerprint == this.savedFingerprint && File.Exists(this.statePath))
+                    {
+                        return;
+                    }
+
                     this.state.Save(this.statePath);
+                    this.savedFingerprint = fingerprint;
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {

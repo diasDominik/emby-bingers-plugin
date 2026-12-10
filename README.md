@@ -5,9 +5,11 @@ Emby user and a Bingers account (https://bingers.app).
 
 - **Emby → Bingers, live.** Finishing a movie or episode, or marking it played, is sent to
   Bingers within about 10 seconds, batched.
-- **Bingers → Emby, every 15 minutes.** Anything watched on Bingers (the app, Plex, other
-  tools) is marked played in Emby, read from Bingers' change feed so each run only fetches
-  what changed.
+- **Bingers → Emby, when Emby is used.** Anything watched on Bingers (the app, Plex, other
+  tools) is marked played in Emby when an Emby app connects or playback starts (at most every
+  15 minutes), plus once a day at 04:00. It is read from Bingers' change feed, so each run only
+  fetches what changed. There is no short polling timer, so the server's disks can go into
+  standby while nobody uses Emby.
 - **One-time backfill.** On first setup, everything already played in Emby is sent to
   Bingers with its original date. Items Bingers already has are skipped.
 
@@ -54,7 +56,7 @@ If the build complains about the Emby SDK, or the plugin doesn't load, change
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Send Emby watches to Bingers | on | Live push of finished playback and items marked played. |
-| Bring Bingers watches into Emby | on | The 15-minute pull marks Bingers watches played in Emby. |
+| Bring Bingers watches into Emby | on | The pull (on Emby use, and daily) marks Bingers watches played in Emby. |
 | Send 'mark unplayed' to Bingers | **off** | Unmarking in Emby deletes that watch from your Bingers history. |
 | Apply Bingers unwatches in Emby | **off** | A watch removed on Bingers marks the item unplayed in Emby. |
 
@@ -62,7 +64,10 @@ The unwatch options are off by default because they delete history. A stray clic
 would otherwise erase a Bingers watch.
 
 **Scheduled tasks** (Dashboard → Scheduled Tasks → Bingers):
-- **Sync with Bingers**: every 15 minutes and at start-up. You can change the interval there.
+- **Sync with Bingers**: daily at 04:00 and at start-up; Emby activity also runs it. You can
+  change the triggers there. A short interval trigger (shorter than the server's disk standby
+  timeout) keeps the disks awake around the clock. If you set one up in an earlier version,
+  replace it.
 - **Full resync with Bingers**: manual. Re-reads your whole Bingers history and re-checks
   every played item in Emby. Safe to run. Use it if things look out of step.
 

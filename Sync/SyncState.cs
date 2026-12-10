@@ -127,9 +127,43 @@ namespace Emby.Bingers.Sync
             }
         }
 
+        /// <summary>
+        /// The state without the fields that change on every run (timestamps, summary, last error).
+        /// When this is unchanged the file is not rewritten: a write that only bumps a timestamp
+        /// would wake the NAS disks for nothing. The fields stay current in memory, and they are
+        /// written with the next real change.
+        /// </summary>
+        public string DurableFingerprint()
+        {
+            var root = this.ToDictionary();
+            foreach (var key in VolatileKeys)
+            {
+                root.Remove(key);
+            }
+
+            return Json.Serialize(root);
+        }
+
+        private static readonly string[] VolatileKeys = { "last_pull_utc", "last_push_utc", "last_summary", "last_error", "last_error_utc" };
+
         public void Save(string path)
         {
-            var root = new Dictionary<string, object>
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, Json.Serialize(this.ToDictionary()), new UTF8Encoding(false));
+            if (File.Exists(path))
+            {
+                File.Replace(tmp, path, null);
+            }
+            else
+            {
+                File.Move(tmp, path);
+            }
+        }
+
+        private Dictionary<string, object> ToDictionary()
+        {
+            return new Dictionary<string, object>
             {
                 ["account_key"] = this.AccountKey,
                 ["entries_cursor"] = this.EntriesCursor,
@@ -151,18 +185,6 @@ namespace Emby.Bingers.Sync
                     ["attempts"] = p.Attempts,
                 }).ToList(),
             };
-
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            var tmp = path + ".tmp";
-            File.WriteAllText(tmp, Json.Serialize(root), new UTF8Encoding(false));
-            if (File.Exists(path))
-            {
-                File.Replace(tmp, path, null);
-            }
-            else
-            {
-                File.Move(tmp, path);
-            }
         }
     }
 }
