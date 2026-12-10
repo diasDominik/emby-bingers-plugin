@@ -8,12 +8,19 @@ using MediaBrowser.Model.Tasks;
 namespace Emby.Bingers.Tasks
 {
     /// <summary>
-    /// Every 15 minutes (and shortly after start-up): send anything still queued, apply what
-    /// changed on Bingers, and on the first run import Emby's existing watched history.
+    /// At start-up and once a day: send anything still queued, apply what changed on Bingers, and
+    /// on the first run import Emby's existing watched history. Emby activity (an app connecting,
+    /// playback starting) also runs it, see <see cref="SyncService.OnEmbyActivity"/>.
+    /// No short interval on purpose: a run writes to disk (state file, Emby's log), and anything
+    /// that writes more often than the server's disk standby timeout keeps the disks from ever
+    /// spinning down (seen on a Synology with a 20-minute timeout and the old 15-minute interval).
     /// </summary>
     public sealed class SyncWithBingersTask : IScheduledTask
     {
         public string Name => "Sync with Bingers";
+
+        /// <summary>Default time for the daily run; changeable in Emby's Scheduled Tasks.</summary>
+        internal static readonly TimeSpan DailySyncTime = TimeSpan.FromHours(4);
 
         public string Key => "BingersSync";
 
@@ -30,7 +37,7 @@ namespace Emby.Bingers.Tasks
         public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => new[]
         {
             new TaskTriggerInfo { Type = TaskTriggerInfo.TriggerStartup },
-            new TaskTriggerInfo { Type = TaskTriggerInfo.TriggerInterval, IntervalTicks = TimeSpan.FromMinutes(15).Ticks },
+            new TaskTriggerInfo { Type = TaskTriggerInfo.TriggerDaily, TimeOfDayTicks = DailySyncTime.Ticks },
         };
     }
 

@@ -64,7 +64,7 @@ internal static class Program
 
         // ---- Install the plugin ----
         var plugin = new Plugin(null, log, emby);
-        var entry = new EntryPoint(emby, emby, emby, paths, log);
+        var entry = new EntryPoint(emby, emby, emby, emby, paths, log);
         entry.Run();
 
         Step("Settings page before configuring");
@@ -155,12 +155,30 @@ internal static class Program
 
         Step("Emby restart: state reloads, no duplicate pushes, no extra full loads");
         entry.Dispose();
-        entry = new EntryPoint(emby, emby, emby, paths, log);
+        entry = new EntryPoint(emby, emby, emby, emby, paths, log);
         entry.Run();
         before = (await Log()).Count;
         await new SyncWithBingersTask().Execute(CancellationToken.None, new Progress<double>());
         Check((await Log()).Count == before, "a routine sync after restart sends nothing");
         Check(await Cursorless() == 1, "only one cursor-less /entries call so far (budget is 20/day)");
+
+        Step("No polling: Emby activity pulls from Bingers, idle runs write nothing");
+        var triggers = new SyncWithBingersTask().GetDefaultTriggers().ToList();
+        Check(!triggers.Any(t => t.Type == MediaBrowser.Model.Tasks.TaskTriggerInfo.TriggerInterval), "no interval trigger (it would keep the NAS disks awake)");
+        Check(triggers.Any(t => t.Type == MediaBrowser.Model.Tasks.TaskTriggerInfo.TriggerDaily), "a daily trigger as the fallback");
+        await Post("/__watch", "{\"title\":\"tvdb:81189\",\"season\":2,\"episode\":1}");
+        emby.AppConnects();
+        await Task.Delay(500);
+        Check(!Played(emby, alice, bb21), "an app connecting right after a pull does not pull again");
+        SyncService.ActivityPullSpacing = TimeSpan.Zero;
+        emby.PlaybackStarts();
+        await WaitUntil(() => Played(emby, alice, bb21), "playback start to pull BB 2x1 from Bingers");
+        await new SyncWithBingersTask().Execute(CancellationToken.None, new Progress<double>()); // waits for the activity pull to finish
+        var written = File.GetLastWriteTimeUtc(StatePath(paths));
+        await Task.Delay(1100);
+        await new SyncWithBingersTask().Execute(CancellationToken.None, new Progress<double>());
+        Check(File.GetLastWriteTimeUtc(StatePath(paths)) == written, "a run that brings nothing new does not rewrite the state file");
+        SyncService.ActivityPullSpacing = TimeSpan.FromMinutes(15);
 
         Step("Full resync task");
         before = (await Log()).Count;
